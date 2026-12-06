@@ -95,6 +95,42 @@ jobs:
           tags: test-backend-ops:ci
           cache-from: type=gha,scope=tbo
 
+      # TEMPORARY (Dec 2026): the f8_e4m3 MUL_MAT m=16,n=8 cases fail on some
+      # runners and pass on others with the identical image, and never fail on
+      # the i5-13500 (no AVX-512). Record the runner CPU and rerun just those
+      # cases in fresh processes to see whether failures follow the hardware.
+      # Informational only: it never changes the nightly result. Remove once
+      # the cause is known.
+      - name: Debug fp8 flake (CPU + repeated runs)
+        if: steps.seen.outputs.cache-hit != 'true' || inputs.force
+        continue-on-error: true
+        timeout-minutes: 60
+        run: |
+          {
+            echo "== CPU"
+            lscpu | grep -E "^(Model name|Vendor ID|CPU\(s\)|Flags)" | sed -E 's/^(Flags:).*/\1 (see avx512 line)/'
+            echo "avx512 flags: $(grep -o -w 'avx512[a-z0-9_]*' /proc/cpuinfo | sort -u | tr '\n' ' ')"
+            echo "avx_vnni: $(grep -c -w avx_vnni /proc/cpuinfo)"
+          } | tee fp8-debug.log
+          cpu=$(lscpu | sed -n 's/^Model name: *//p' | head -1)
+          avx512=$(grep -q -w avx512f /proc/cpuinfo && echo yes || echo no)
+          fails=0; runs=10
+          for i in $(seq $runs); do
+            out=$(timeout 600 docker run --rm --init \
+              -e GGML_VK_VISIBLE_DEVICES=0 -e GGML_VK_DISABLE_F16=1 -e GGML_VK_DISABLE_COOPMAT=1 \
+              test-backend-ops:ci -b Vulkan0 -o MUL_MAT -p 'type_a=f8_e4m3,type_b=f32,m=16,n=8,' 2>&1) || true
+            line=$(echo "$out" | grep -E "tests passed" | tail -1 | sed 's/^ *//')
+            if echo "$out" | grep -q FAIL; then
+              fails=$((fails+1))
+              echo "run $i: FAIL ($line)" | tee -a fp8-debug.log
+              echo "$out" | grep -E "ERR =" | cut -c1-140 | tee -a fp8-debug.log
+            else
+              echo "run $i: pass ($line)" | tee -a fp8-debug.log
+            fi
+          done
+          echo "== $fails/$runs isolated fp8 n=8 runs failed on: $cpu (AVX-512: $avx512)" | tee -a fp8-debug.log
+          { echo "fp8 flake debug: **$fails/$runs** isolated runs failed on $cpu (AVX-512: $avx512)"; echo; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Run suites on lavapipe
         if: steps.seen.outputs.cache-hit != 'true' || inputs.force
         run: |
@@ -116,7 +152,7 @@ jobs:
             echo "| $op | ${summary:-no summary} | ${secs} s | $rc |" >> summary.md
             [ "$rc" = 0 ] || status=1
           done
-          { echo "llama.cpp ${{ steps.check.outputs.rev }} on lavapipe"; echo; echo "| op | result | time | exit |"; echo "|---|---|---|---|"; cat summary.md; } >> "$GITHUB_STEP_SUMMARY"
+          { echo "llama.cpp ${{ steps.check.outputs.rev }} on lavapipe, runner CPU: $(lscpu | sed -n 's/^Model name: *//p' | head -1) (AVX-512: $(grep -q -w avx512f /proc/cpuinfo && echo yes || echo no))"; echo; echo "| op | result | time | exit |"; echo "|---|---|---|---|"; cat summary.md; } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
       - name: Keep the logs
