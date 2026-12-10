@@ -3,7 +3,7 @@
 llama.cpp's Vulkan server with two changes for Intel Arc Alchemist (A-series, DG2) cards:
 
 1. **`intel-alchemist-coopmat.patch`** turns on KHR cooperative matrices (XMX matrix
-   cores) for Alchemist discrete GPUs on Mesa, with three parts:
+   cores) for Alchemist discrete GPUs on Mesa, with these parts:
    - Smaller large and medium matmul tiles (16x16 per subgroup at SIMD8). Upstream's
      Xe1 tiles (32x32 per subgroup) spill hundreds of registers per shader, which is
      why upstream leaves matrix cores off on these cards.
@@ -17,7 +17,14 @@ llama.cpp's Vulkan server with two changes for Intel Arc Alchemist (A-series, DG
      slower here than the scalar one), and also for mask-less prefill such as vision
      encoders, which otherwise fall back to the scalar shader because upstream's
      coopmat1 flash attention needs a 16x16x16 shape. `GGML_VK_DISABLE_XE_FA_DGPU=1`
-     turns it off at runtime.
+     turns it off at runtime. For 65-256 dim heads it steps 16 KV rows at a time
+     instead of 32 (32 spills ~175 registers; 16 is 20-28% faster at head size 128).
+   - Q4_K and Q6_K prompt matmuls use dedicated int8 DPAS shaders (`mul_mmq_xe1.comp`,
+     `mul_mmq_xe1_q6k.comp`): a 64x64 tile at subgroup size 8, sub-block scales applied
+     to each 8x8x32 DPAS result, no register spills. `GGML_VK_XE1_DPAS=0` falls back to
+     the integer dot-product path; `GGML_VK_XE1_DPAS_NO_Q6K=1` does so for Q6_K only.
+   - RMS norm uses 128-thread workgroups at every row length. The 256- and 512-thread
+     variants run 2-5x slower here (2560 columns: 448 us vs 105 us).
 2. **Mesa from the [kisak PPA](https://launchpad.net/~kisak/+archive/ubuntu/kisak-mesa)**
    instead of Ubuntu 26.04's.
 
@@ -48,6 +55,15 @@ version without it. `test-backend-ops -o FLASH_ATTN_EXT` passes every case at he
 sizes 64 and 128 and every mask-less case; the only failures are small precision
 misses (0.0006-0.0028 vs 0.0005) in the Xe decode shader at head sizes 192-512,
 which this patch does not use on discrete Alchemist.
+
+Int8 DPAS shaders, RMS norm and flash-attention step (llama.cpp efa8709c5, kisak Mesa
+26.3.1), against the integer dot-product path, 12 server runs each with nothing else
+on the server: 1562-token text prompt 4131 -> 3497 ms (-15%), three images + prompt
+3.49 -> 3.18 s (-9%) from the DPAS shaders; the RMS norm and flash-attention changes
+took the text prompt a further 4196 -> 3847 ms (-8%, 24 runs each, busier GPU).
+Generation is unchanged. Q4_K 4096x512x14336: 15.9 -> 12.2 ms; Q6_K ffn_down 11.3 ->
+7.3 ms. Quality against the CPU backend over 24x512 tokens: KL divergence 0.00432
+(integer dot-product path 0.00446), top-1 agreement 96.99% (96.96%).
 
 `test-backend-ops` on the A380 (llama.cpp d3c3e242c, kisak Mesa 26.2.7): MUL_MAT and
 MUL_MAT_ID pass 3762/3762. MUL_MAT perf against matrix cores off, 241 shapes: n=1-8
