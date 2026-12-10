@@ -2,15 +2,10 @@
 
 llama.cpp's Vulkan server with two changes for Intel Arc Alchemist (A-series, DG2) cards:
 
-1. **`intel-alchemist-coopmat.patch`** turns on KHR cooperative matrices (XMX matrix
-   cores) for Alchemist discrete GPUs on Mesa, with these parts:
-   - Smaller large and medium matmul tiles (16x16 per subgroup at SIMD8). Upstream's
-     Xe1 tiles (32x32 per subgroup) spill hundreds of registers per shader, which is
-     why upstream leaves matrix cores off on these cards.
-   - The int8 dot-product (Q8_1) matmul pipelines are created too, so quantized types
-     keep that path. Upstream only creates them when matrix cores are off, and the
-     dequant-to-f16 matrix-core path is slower for quantized types on this card.
-   - Those int8 pipelines stay off the large tile, as they are without matrix cores.
+1. **`intel-alchemist-coopmat.patch`** adds Alchemist discrete-GPU (Mesa) changes on
+   top of upstream. Matrix cores themselves are upstream since ggml-org/llama.cpp#32706
+   (16x16-per-subgroup tiles at SIMD8, int8 dot-product pipelines kept for quantized
+   types). The patch carries the rest:
    - Intel's Xe flash-attention shader (`flash_attn_prefill.comp`, already written for
      Xe1's 8x8x16 matrix shape) is allowed on Alchemist discrete GPUs too. Upstream only
      enables it on integrated Xe1. It is used for prefill only (its decode shader is
@@ -25,6 +20,10 @@ llama.cpp's Vulkan server with two changes for Intel Arc Alchemist (A-series, DG
      the integer dot-product path; `GGML_VK_XE1_DPAS_NO_Q6K=1` does so for Q6_K only.
    - RMS norm uses 128-thread workgroups at every row length. The 256- and 512-thread
      variants run 2-5x slower here (2560 columns: 448 us vs 105 us).
+   - F16/F32 matmul + bias (the vision encoder's linear layers) is fused into the
+     matmul's store. `GGML_VK_DISABLE_FUSED_MM_BIAS=1` turns it off.
+   - Q6_K integer dot-product mat-vec runs at subgroup size 32 (faster for its 2-byte
+     loads); other types stay at the minimum.
 2. **Mesa from the [kisak PPA](https://launchpad.net/~kisak/+archive/ubuntu/kisak-mesa)**
    instead of Ubuntu 26.04's.
 
