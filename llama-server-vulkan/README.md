@@ -24,6 +24,8 @@ llama.cpp's Vulkan server with two changes for Intel Arc Alchemist (A-series, DG
      matmul's store. `GGML_VK_DISABLE_FUSED_MM_BIAS=1` turns it off.
    - Q6_K integer dot-product mat-vec runs at subgroup size 32 (faster for its 2-byte
      loads); other types stay at the minimum.
+   - Flash attention decode splits the KV range across 4x the shader-core count instead
+     of 2x. Decode over a 5.8k-token context (ten 480p frames) is 4% faster per token.
 2. **Mesa from the [kisak PPA](https://launchpad.net/~kisak/+archive/ubuntu/kisak-mesa)**
    instead of Ubuntu 26.04's.
 

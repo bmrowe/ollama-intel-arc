@@ -11,7 +11,7 @@ index 7c61cdf04..78d6a19ab 100644
  
  struct vk_mat_mat_stream_k_fixup_push_constants {
 diff --git a/ggml/src/ggml-vulkan/ggml-vulkan.cpp b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
-index 65be21f5f..31e77e46a 100644
+index 65be21f5f..357739265 100644
 --- a/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 +++ b/ggml/src/ggml-vulkan/ggml-vulkan.cpp
 @@ -1612,6 +1612,11 @@ static vk_xe_fa_tuning_params get_xe_fa_tuning_params(const vk_device_struct * d
@@ -258,7 +258,20 @@ index 65be21f5f..31e77e46a 100644
                                   ggml_get_op_params_f32(dst, 1) == 0.0f && ggml_get_op_params_f32(dst, 2) == 0.0f &&
                                   tensor_aligned_for_xe_fa(k) && tensor_aligned_for_xe_fa(v);
      // the xe prefill kernel reads row lists compacted into a dense scratch
-@@ -9934,6 +10007,10 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+@@ -9810,8 +9883,10 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+                             (int64_t)KV >= std::max<int64_t>(4096, min_ratio * (int64_t)n_kv_max) &&
+                             (gqa_ratio > 1 || (tuning_params.path == FA_SCALAR && N == 1));
+ 
+-    // Intel Alchemist prefers more workgroups
+-    const uint32_t shader_core_count_multiplier = (ctx->device->vendor_id == VK_VENDOR_ID_INTEL && ctx->device->architecture != INTEL_XE2) ? 2 : 1;
++    // Intel Alchemist prefers more workgroups. Xe1 dGPU: 4x split decode over long KV 4% faster than 2x
++    // (A380, 128-dim heads, 5.8k KV, end to end on a 10-image request).
++    const bool xe1_dgpu_split = ctx->device->architecture == INTEL_XE1 && !ctx->device->uma;
++    const uint32_t shader_core_count_multiplier = (ctx->device->vendor_id == VK_VENDOR_ID_INTEL && ctx->device->architecture != INTEL_XE2) ? (xe1_dgpu_split ? 4 : 2) : 1;
+ 
+     // Use a placeholder core count if one isn't available. split_k is a big help for perf.
+     const uint32_t shader_core_count = ctx->device->shader_core_count ? ctx->device->shader_core_count * shader_core_count_multiplier : 16;
+@@ -9934,6 +10009,10 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
      size_t size_group_max = 0;
      size_t size_decode_temp = 0;
      vk_xe_fa_tuning_params xe_fa_params {};
@@ -269,7 +282,7 @@ index 65be21f5f..31e77e46a 100644
  
      {
          std::lock_guard<std::mutex> guard(ctx->device->compile_mutex);
-@@ -10265,7 +10342,7 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
+@@ -10265,7 +10344,7 @@ void ggml_vk_flash_attn(ggml_backend_vk_context * ctx, vk_context& subctx, const
  
          vk_xe_fa_push_constants pc_xe_fa = { (uint32_t)neq1, (uint32_t)neq2, (uint32_t)neq3,
                                               KV, (uint32_t)nek2, (uint32_t)(compact_kv ? neq3 : nek3), (uint32_t)nev2, (uint32_t)(compact_kv ? neq3 : nev3),
@@ -278,7 +291,7 @@ index 65be21f5f..31e77e46a 100644
                                               q_stride, head_stride_q, k_stride, head_stride_k, v_stride, head_stride_v,
                                               batch_stride_q, batch_stride_k, batch_stride_v, batch_stride_o,
                                               (sinks != nullptr) ? (1u << 16) : 0u, scale };
-@@ -16010,9 +16087,23 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
+@@ -16010,9 +16089,23 @@ bool ggml_vk_can_fuse(const ggml_backend_vk_context * ctx, const struct ggml_cgr
      auto const &mm_add_ok = [&](const ggml_tensor *mul, const ggml_tensor *add) {
          const ggml_tensor *bias = add->src[0] == mul ? add->src[1] : add->src[0];
  
@@ -871,10 +884,10 @@ index 991974174..9f15b41c0 100644
          if (is_lut_quant(tname)) {
              std::string lva = lut_load_vec_a(tname);
 diff --git a/tests/test-backend-ops.cpp b/tests/test-backend-ops.cpp
-index 0cfdb2b49..863822d83 100644
+index 2e2e17d15..43acf8e32 100644
 --- a/tests/test-backend-ops.cpp
 +++ b/tests/test-backend-ops.cpp
-@@ -14752,6 +14752,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
+@@ -14757,6 +14757,15 @@ static std::vector<std::unique_ptr<test_case>> make_test_cases_eval() {
              }
              test_cases.emplace_back(new test_mul_mat_add(type_a, 2048, n, 2048, MUL_MAT_ADD_B_INPLACE));
          }
