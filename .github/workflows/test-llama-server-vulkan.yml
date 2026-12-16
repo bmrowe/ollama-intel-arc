@@ -38,7 +38,12 @@ jobs:
           repo_sha=$(sha256sum llama-server-vulkan/intel-alchemist-coopmat.patch | cut -c1-12)
           echo ":latest = llama.cpp $rev, patch $built_sha; repo patch $repo_sha"
           if [ "$built_sha" != "$repo_sha" ]; then
-            echo "::warning:::latest was built from patch $built_sha but main has $repo_sha (build pending or failed); testing main's patch at $rev"
+            # main's patch targets the llama.cpp the next build will use, not
+            # the older one :latest came from: test it there.
+            up=$(docker buildx imagetools inspect ghcr.io/ggml-org/llama.cpp:server-vulkan --format '{{json .Image}}' \
+              | jq -r 'if .config then .config.Labels["org.opencontainers.image.revision"] else .["linux/amd64"].config.Labels["org.opencontainers.image.revision"] end')
+            echo "::warning:::latest was built from patch $built_sha but main has $repo_sha (build pending or failed); testing main's patch at upstream's $up"
+            rev=$up
           fi
           { echo "rev=$rev"; echo "key=lavapipe-passed-$rev-$repo_sha"; } >> "$GITHUB_OUTPUT"
 
