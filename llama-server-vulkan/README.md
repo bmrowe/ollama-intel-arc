@@ -73,3 +73,7 @@ median 1.00x (min 0.87x), n=9-64 median 1.01x (min 0.97x), n>=128 geomean 1.72x
 
 Per-shader spill counts came from `INTEL_DEBUG=cs` with `MESA_SHADER_CACHE_DISABLE=true`.
 `test/` holds the test-only patch used to find the tiles (env and file overrides).
+`test/bench-server.py <url>` repeats the two server measurements against a running
+llama-server (three 500x500 images + prompt, and a 1562-token text prompt; medians of
+server `prompt_ms`). On llama.cpp 0e66cad with this patch, 12 runs on an idle server:
+images + prompt 3247 ms, text prompt 3421 ms.
