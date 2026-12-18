@@ -15,6 +15,7 @@ on:
       - llama-server-vulkan/Dockerfile
       - llama-server-vulkan/intel-alchemist-coopmat.patch
       - llama-server-vulkan/slim-dockerfile.py
+      - llama-server-vulkan/add-fused-bias-tests.py
       - llama-server-vulkan/test/Dockerfile.backend-ops
       - .github/workflows/build-llama-server-vulkan.yml
 
@@ -67,6 +68,7 @@ jobs:
         if: steps.check.outputs.build == 'true'
         run: |
           git -C llama.cpp apply --verbose ../llama-server-vulkan/intel-alchemist-coopmat.patch
+          python3 llama-server-vulkan/add-fused-bias-tests.py llama.cpp
           python3 llama-server-vulkan/slim-dockerfile.py llama.cpp/.devops/vulkan.Dockerfile
 
       # ccache for both compiles lives in BuildKit cache mounts (ids ccache-server,

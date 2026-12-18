@@ -64,7 +64,9 @@ jobs:
 
       - name: Apply Alchemist matrix-core patch
         if: steps.seen.outputs.cache-hit != 'true' || inputs.force
-        run: git -C llama.cpp apply --verbose ../llama-server-vulkan/intel-alchemist-coopmat.patch
+        run: |
+          git -C llama.cpp apply --verbose ../llama-server-vulkan/intel-alchemist-coopmat.patch
+          python3 llama-server-vulkan/add-fused-bias-tests.py llama.cpp
 
       - name: Set up Docker Buildx
         if: steps.seen.outputs.cache-hit != 'true' || inputs.force
