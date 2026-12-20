@@ -37,7 +37,6 @@ jobs:
             git -C llama.cpp apply --verbose ../llama-server-vulkan/test/upstream-branch.patch
           else
             git -C llama.cpp apply --verbose ../llama-server-vulkan/intel-alchemist-coopmat.patch
-            python3 llama-server-vulkan/add-fused-bias-tests.py llama.cpp
           fi
 
       - name: Log into GHCR

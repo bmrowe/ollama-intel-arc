@@ -15,7 +15,6 @@ on:
       - llama-server-vulkan/Dockerfile
       - llama-server-vulkan/intel-alchemist-coopmat.patch
       - llama-server-vulkan/slim-dockerfile.py
-      - llama-server-vulkan/add-fused-bias-tests.py
       - llama-server-vulkan/test/Dockerfile.backend-ops
       - .github/workflows/build-llama-server-vulkan.yml
 
@@ -68,7 +67,6 @@ jobs:
         if: steps.check.outputs.build == 'true'
         run: |
           git -C llama.cpp apply --verbose ../llama-server-vulkan/intel-alchemist-coopmat.patch
-          python3 llama-server-vulkan/add-fused-bias-tests.py llama.cpp
           python3 llama-server-vulkan/slim-dockerfile.py llama.cpp/.devops/vulkan.Dockerfile
 
       # ccache for both compiles lives in BuildKit cache mounts (ids ccache-server,
@@ -96,12 +94,12 @@ jobs:
             }
           skip-extraction: ${{ steps.ccache.outputs.cache-hit }}
 
-      # Gate: the fused MUL_MAT + bias ADD (the one patched path lavapipe can
-      # reach) must pass test-backend-ops on lavapipe, Mesa's CPU Vulkan driver,
-      # before anything is published (~1 min). Same settings as upstream's
-      # llvmpipe CI. The long suites run nightly in test-llama-server-vulkan.yml;
-      # the Xe1-dGPU-only paths (tiles, Q6_K subgroup size, Xe FA) still need
-      # a run on the A380.
+      # Smoke test: the patched Vulkan backend must load and pass MUL_MAT_ADD on
+      # lavapipe, Mesa's CPU Vulkan driver, before anything is published (~1 min).
+      # Same settings as upstream's llvmpipe CI. Every patched path (Xe FA, DPAS
+      # shaders, decode split) is gated to Xe1 dGPUs, which lavapipe is not, so
+      # this only catches load-time breakage; those paths need a run on the A380.
+      # The long suites run nightly in test-llama-server-vulkan.yml.
       - name: Build test-backend-ops
         if: steps.check.outputs.build == 'true'
         uses: docker/build-push-action@v7
@@ -115,7 +113,7 @@ jobs:
           cache-from: type=gha,scope=tbo
           cache-to: type=gha,scope=tbo,mode=min
 
-      - name: Test the fused bias on lavapipe
+      - name: Smoke-test on lavapipe
         if: steps.check.outputs.build == 'true'
         timeout-minutes: 10
         shell: bash  # -eo pipefail: a test failure fails the step despite the grep
