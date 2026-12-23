@@ -5,15 +5,8 @@ llama.cpp's Vulkan server with two changes for Intel Arc Alchemist (A-series, DG
 1. **`intel-alchemist-coopmat.patch`** adds Alchemist discrete-GPU (Mesa) changes on
    top of upstream. Matrix cores themselves are upstream since ggml-org/llama.cpp#32706
    (16x16-per-subgroup tiles at SIMD8, int8 dot-product pipelines kept for quantized
-   types). The patch carries the rest:
-   - Intel's Xe flash-attention shader (`flash_attn_prefill.comp`, already written for
-     Xe1's 8x8x16 matrix shape) is allowed on Alchemist discrete GPUs too. Upstream only
-     enables it on integrated Xe1. It is used for prefill only (its decode shader is
-     slower here than the scalar one), and also for mask-less prefill such as vision
-     encoders, which otherwise fall back to the scalar shader because upstream's
-     coopmat1 flash attention needs a 16x16x16 shape. `GGML_VK_DISABLE_XE_FA_DGPU=1`
-     turns it off at runtime. For 65-256 dim heads it steps 16 KV rows at a time
-     instead of 32 (32 spills ~175 registers; 16 is 20-28% faster at head size 128).
+   types), and so is the Xe flash-attention prefill path since #34423. The patch carries
+   the rest:
    - Q4_K and Q6_K prompt matmuls use dedicated int8 DPAS shaders (`mul_mmq_xe1.comp`,
      `mul_mmq_xe1_q6k.comp`): a 64x64 tile at subgroup size 8, sub-block scales applied
      to each 8x8x32 DPAS result, no register spills. `GGML_VK_XE1_DPAS=0` falls back to
@@ -49,12 +42,15 @@ medians of 8 runs, nothing else on the GPU; the repeat runs of a setup agreed wi
 | Previous patch, DPAS shaders off | 3320 ms | 3873 ms | 34.13 t/s | 27.52 t/s |
 | Previous patch, Q6_K DPAS off | 3075 ms | 3369 ms | 34.11 t/s | 27.47 t/s |
 | Previous patch, bias fusion off | 2950 ms | 3101 ms | 34.10 t/s | 27.47 t/s |
-| Current patch without the decode split | 2915 ms | 3115 ms | 34.14 t/s | 26.98 t/s |
-| **Current patch** | **2908 ms** | **3116 ms** | **34.64 t/s** | **27.87 t/s** |
+| 2026-12-20 patch without the decode split | 2915 ms | 3115 ms | 34.14 t/s | 26.98 t/s |
+| **2026-12-20 patch** | **2908 ms** | **3116 ms** | **34.64 t/s** | **27.87 t/s** |
 
-Xe flash attention carries about two thirds of the prompt gain and the DPAS shaders
-the rest. `test-backend-ops` on the A380 with the current patch: MUL_MAT 3056/3056,
+Xe flash attention (upstream since 2026-12-22, so no longer in the patch) carries about
+two thirds of the prompt gain and the DPAS shaders the rest. `test-backend-ops` on the
+A380 with the 2026-12-20 patch: MUL_MAT 3056/3056,
 MUL_MAT_ID 1780/1780, FLASH_ATTN_EXT 6355/6355, MUL_MAT_ADD 195/195.
+With the current patch (llama.cpp b580dc116, 2026-12-23): MUL_MAT 3698/3698, MUL_MAT_ID
+1780/1780, FLASH_ATTN_EXT 6420/6420, MUL_MAT_ADD 175/175; server speed not re-measured.
 
 Earlier measurements:
 
